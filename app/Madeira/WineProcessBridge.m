@@ -1271,12 +1271,15 @@ static void madeira_link_wine_gecko(NSFileManager *fm, NSString *prefix)
  * only major.minor, and accepts any build/revision >= the one requested, so
  * one assembly per major.minor serves every service pack of it.
  *
- * Only the x86 architecture is written: ntdll looks for "x86_" assemblies in
- * a 32-bit process and for "arm64_"/"amd64_" ones in 64-bit processes, so
- * 64-bit processes in the same prefix see no difference. An assembly whose
- * first file is missing from the i386 farm is skipped: a manifest without its
- * DLL would redirect that DLL's loads into an empty directory. */
-static void madeira_seed_winsxs_x86(NSFileManager *fm, NSString *prefix, NSString *bundle)
+ * ntdll looks for "x86_" assemblies in a 32-bit process and for "arm64_" ones
+ * in a 64-bit (ARM64EC) process: actctx.c turns a "*" architecture into
+ * arm64 there, and widens an "amd64_" lookup to "a??64_", so arm64_ serves an
+ * x64 program's manifest either way. madeira_seed_winsxs_x86 writes every
+ * assembly from the i386 farm; madeira_seed_winsxs_arm64 writes only
+ * Common-Controls 6.0 from the ARM64EC farm (see there). An assembly whose
+ * first file is missing from its farm is skipped: a manifest without its DLL
+ * would redirect that DLL's loads into an empty directory. */
+static void madeira_seed_winsxs(NSFileManager *fm, NSString *prefix, NSString *bundle, BOOL arm64)
 {
     struct sxs_file { const char *in_assembly; const char *in_farm; };
     struct sxs_assembly { const char *name, *lname, *key, *version; struct sxs_file files[4]; };
@@ -1344,8 +1347,11 @@ static void madeira_seed_winsxs_x86(NSFileManager *fm, NSString *prefix, NSStrin
     };
     NSString *winsxs = [prefix stringByAppendingPathComponent:@"drive_c/windows/winsxs"];
     NSString *manifests = [winsxs stringByAppendingPathComponent:@"manifests"];
-    NSString *source = [bundle stringByAppendingPathComponent:@"i386-windows"];
-    const size_t count = sizeof(asms) / sizeof(asms[0]);
+    const char *arch = arm64 ? "arm64" : "x86";
+    const char *farm = arm64 ? "arm64ec-windows" : "i386-windows";
+    NSString *source = [bundle stringByAppendingPathComponent:[NSString stringWithUTF8String:farm]];
+    /* asms[0] (Common-Controls) is the only assembly written for arm64. */
+    const size_t count = arm64 ? 1 : sizeof(asms) / sizeof(asms[0]);
     int seeded = 0, skipped = 0;
 
     [fm createDirectoryAtPath:manifests withIntermediateDirectories:YES attributes:nil error:nil];
@@ -1357,13 +1363,13 @@ static void madeira_seed_winsxs_x86(NSFileManager *fm, NSString *prefix, NSStrin
                            [NSString stringWithUTF8String:def->files[0].in_farm]];
         if (![fm fileExistsAtPath:first])
         {
-            dprintf(STDERR_FILENO, "[WineProc] winsxs: x86 %s skipped, i386-windows has no %s\n",
-                    def->name, def->files[0].in_farm);
+            dprintf(STDERR_FILENO, "[WineProc] winsxs: %s %s skipped, %s has no %s\n",
+                    arch, def->name, farm, def->files[0].in_farm);
             skipped++;
             continue;
         }
-        NSString *dirName = [NSString stringWithFormat:@"x86_%s_%s_%s_none_deadbeef",
-                             def->lname, def->key, def->version];
+        NSString *dirName = [NSString stringWithFormat:@"%s_%s_%s_%s_none_deadbeef",
+                             arch, def->lname, def->key, def->version];
         NSString *asmDir = [winsxs stringByAppendingPathComponent:dirName];
         NSString *manifest = [manifests stringByAppendingPathComponent:
                               [dirName stringByAppendingString:@".manifest"]];
@@ -1376,8 +1382,8 @@ static void madeira_seed_winsxs_x86(NSFileManager *fm, NSString *prefix, NSStrin
             @"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
             @"<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n"];
         [text appendFormat:@"  <assemblyIdentity type=\"win32\" name=\"%s\" version=\"%s\" "
-                           @"processorArchitecture=\"x86\" publicKeyToken=\"%s\"/>\n",
-                           def->name, def->version, def->key];
+                           @"processorArchitecture=\"%s\" publicKeyToken=\"%s\"/>\n",
+                           def->name, def->version, arch, def->key];
         BOOL ok = YES;
         for (size_t f = 0; f < sizeof(def->files) / sizeof(def->files[0]) && def->files[f].in_assembly; f++)
         {
@@ -1396,14 +1402,37 @@ static void madeira_seed_winsxs_x86(NSFileManager *fm, NSString *prefix, NSStrin
         [text appendString:@"</assembly>\n"];
         if (!ok || ![[text dataUsingEncoding:NSUTF8StringEncoding] writeToFile:manifest atomically:YES])
         {
-            dprintf(STDERR_FILENO, "[WineProc] winsxs: x86 %s FAILED\n", def->name);
+            dprintf(STDERR_FILENO, "[WineProc] winsxs: %s %s FAILED\n", arch, def->name);
             skipped++;
             continue;
         }
         seeded++;
     }
-    dprintf(STDERR_FILENO, "[WineProc] winsxs: %d/%zu x86 assemblies seeded, %d skipped\n",
-            seeded, count, skipped);
+    dprintf(STDERR_FILENO, "[WineProc] winsxs: %d/%zu %s assemblies seeded, %d skipped\n",
+            seeded, count, arch, skipped);
+}
+
+static void madeira_seed_winsxs_x86(NSFileManager *fm, NSString *prefix, NSString *bundle)
+{
+    madeira_seed_winsxs(fm, prefix, bundle, NO);
+}
+
+/* C:\windows\winsxs for 64-bit processes: Common-Controls 6.0 only.
+ *
+ * TaskDialog and TaskDialogIndirect (ordinals 344/345) exist only in
+ * comctl32_v6; comctl32.dll (5.x) does not export them. A 64-bit program that
+ * imports them asks for Common-Controls 6.0 in its manifest. With no arm64_
+ * assembly that dependency failed, the import resolved to comctl32.dll 5.x
+ * and Wine bound a stub: No Man's Sky (275850) aborted with "unimplemented
+ * function COMCTL32.dll.345" when it tried to report an error, and hung on a
+ * blank window.
+ *
+ * The VC80/VC90 CRT, ATL, GdiPlus and MSXML assemblies stay x86-only: a
+ * 64-bit program that names them keeps loading the DLL from system32 (the
+ * farm's, or a Microsoft x64 runtime a game installed there). */
+static void madeira_seed_winsxs_arm64(NSFileManager *fm, NSString *prefix, NSString *bundle)
+{
+    madeira_seed_winsxs(fm, prefix, bundle, YES);
 }
 
 /* FEX's WOW64 module cannot call sysctl, and without an answer it assumes the
@@ -2324,6 +2353,8 @@ static void *wine_process_thread(void *arg) {
                 madeira_seed_winsxs_x86(fm, prefix, bundlePath);
                 madeira_overlay_vcruntime32(fm, prefix);   /* VCRedist.swift's Microsoft x86 runtime */
             }
+            /* Every session runs 64-bit programs from the ARM64EC farm. */
+            madeira_seed_winsxs_arm64(fm, prefix, bundlePath);
             madeira_ensure_wine_inf_dirs(fm, prefix, has_i386_set);
             madeira_link_wine_mono(fm, prefix, bundlePath);
             madeira_link_wine_gecko(fm, prefix);

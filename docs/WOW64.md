@@ -136,8 +136,12 @@ carry (`explorer.exe`, `cmd.exe`), give its full path,
 The x86 side-by-side store holds the assemblies Wine ships as
 `WINE_MANIFEST` resources (Common-Controls 6.0, VC80/VC90 CRT and ATL,
 GDI+ 1.0/1.1, MSXML 3/4/6), written the way `dlls/setupapi/fakedll.c` would,
-because this port never runs wineboot's fake-DLL install. Only `x86_`
-assemblies are written, which 64-bit processes never look up.
+because this port never runs wineboot's fake-DLL install. 64-bit processes
+look up `arm64_` assemblies instead (ARM64EC ntdll also matches an `amd64_`
+request there). For them every session writes Common-Controls 6.0 alone, linked
+to `comctl32_v6.dll` in the ARM64EC farm. Without it a 64-bit program asking for v6
+got comctl32 5.x, where TaskDialog/TaskDialogIndirect (ordinals 344/345) are
+stubs: No Man's Sky aborted on `COMCTL32.dll.345`.
 
 `FEX_MADEIRA_HOSTPROBE` carries the answers of the `hw.optional.*` sysctls
 FEX's modules cannot query themselves (a wrong "present" either corrupts SSE

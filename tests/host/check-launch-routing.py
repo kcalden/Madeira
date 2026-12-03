@@ -44,9 +44,22 @@ exe = exe[:exe.index("// Optional MADEIRA_ARGS")]
 i386_branch = exe[exe.index("} else if (is_i386_target) {"):]
 assert i386_branch.index('"C:\\\\windows\\\\syswow64\\\\%s"') < i386_branch.index("} else {"), exe
 assert 'snprintf(exe_path, sizeof(exe_path), "C:\\\\windows\\\\system32\\\\%s", madeira_exe);' in exe
-sxs = function(src, "static void madeira_seed_winsxs_x86(")
-assert "x86_%s_%s_%s_none_deadbeef" in sxs and 'processorArchitecture=\\"x86\\"' in sxs
-assert "arm64" not in sxs and "amd64" not in sxs, "only x86 assemblies are written"
+sxs = function(src, "static void madeira_seed_winsxs(")
+assert '@"%s_%s_%s_%s_none_deadbeef",\n                             arch, def->lname' in sxs
+assert 'processorArchitecture=\\"%s\\"' in sxs and "def->name, def->version, arch, def->key" in sxs
+assert 'const char *arch = arm64 ? "arm64" : "x86";' in sxs
+assert 'const char *farm = arm64 ? "arm64ec-windows" : "i386-windows";' in sxs
+# 64-bit: Common-Controls 6.0 only (asms[0]), from comctl32_v6.dll in the ARM64EC farm.
+assert "const size_t count = arm64 ? 1 : sizeof(asms) / sizeof(asms[0]);" in sxs
+assert sxs.index('"microsoft.windows.common-controls"') < sxs.index('"Microsoft.VC80.CRT"')
+assert '{ "comctl32.dll", "comctl32_v6.dll" }' in sxs
+assert "madeira_seed_winsxs(fm, prefix, bundle, NO);" in function(src, "static void madeira_seed_winsxs_x86(")
+assert "madeira_seed_winsxs(fm, prefix, bundle, YES);" in function(src, "static void madeira_seed_winsxs_arm64(")
+# Every session runs 64-bit programs, so the arm64 store is not behind the i386 set
+# (No Man's Sky: COMCTL32.dll.345, TaskDialogIndirect, was a stub without it).
+i386_block = function(farm, "if (has_i386_set) {")
+assert thread.count("madeira_seed_winsxs_arm64(fm, prefix, bundlePath);") == 1
+assert "madeira_seed_winsxs_arm64(" in farm and "madeira_seed_winsxs_arm64(" not in i386_block
 print("PASS: non-i386 targets keep the upstream core choice and exe path; the i386 farm, wbem and winsxs come with the farm")
 
 # ---- Part B: the machine probe

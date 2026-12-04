@@ -1116,6 +1116,14 @@ OVERLAY = {
                         "D3DKMTQueryAdapterInfo answers like a WDDM 3.1 driver (driver version, caps, device ids, "
                         "memory, performance data). Off (default): no adapter is listed, as before. Read at "
                         "session start."},
+    # vkCreateDevice without unsupported core features (build/win32u-unix/vulkan_features_ios.c).
+    "env.MADEIRA_VK_FEATURE_FILTER": {"category": "Windows, display & input", "title": "Vulkan: leave out features the GPU lacks",
+                "kind": "bool", "default": "1",
+                "note": "On (default): when a Vulkan game asks vkCreateDevice for a core feature the driver does not "
+                        "report (No Man's Sky asks for wideLines), that feature is left out instead of the device "
+                        "failing with VK_ERROR_FEATURE_NOT_PRESENT; [vk-features] lines name each one. Features the "
+                        "driver has are untouched. 0: the request goes to the driver as the game made it. Read at "
+                        "each device creation."},
     # The registry's Fonts values for C:\windows\Fonts (wine dlls/win32u/font.c, update_external_font_keys).
     "env.MADEIRA_FONT_KEYS_REPAIR": {"category": "Windows, display & input", "title": "Repair the registry's font list",
                 "kind": "bool", "default": "1",

@@ -50,11 +50,14 @@ static void *ios_vulkan_open(const char *name, int flags)
     return &ios_vulkan_token;
 #endif
 }
+/* vulkan_features_ios.c: the driver's vkGetInstanceProcAddr behind the
+ * unsupported-feature filter for vkCreateDevice. */
+static void *madeira_vk_wrap_symbol( const char *name, void *real );
 static void *ios_vulkan_sym(void *handle, const char *name)
 {
-    if (handle != &ios_vulkan_token) return dlsym(handle, name);
+    if (handle != &ios_vulkan_token) return madeira_vk_wrap_symbol(name, dlsym(handle, name));
 #if MADEIRA_MOLTENVK
-    return madeira_vulkan_symbol(name);
+    return madeira_vk_wrap_symbol(name, madeira_vulkan_symbol(name));
 #else
     return NULL;
 #endif
@@ -80,6 +83,8 @@ static int madeira_vulkan_pthread_once( pthread_once_t *once, void (*init)(void)
 #undef dlclose
 #undef dlopen
 #undef pthread_once
+
+#include "vulkan_features_ios.c"
 
 /* nonzero while one of vulkan.c's pthread_once calls runs on this thread */
 static __thread int madeira_vulkan_init_depth;

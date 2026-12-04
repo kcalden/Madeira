@@ -179,6 +179,27 @@ drivers behind one `libvulkan.1.dylib`. In that case:
   with `api_version` 1.4; point its `library_path` at the bundled dylib.
 - Set `VK_DRIVER_FILES` to the manifest.
 
+## Core features a game asks for but the GPU lacks
+
+Some games enable a core `VkPhysicalDeviceFeatures` member that `vkGetPhysicalDeviceFeatures` reported
+as missing. Windows drivers have all of them, so such games never see the failure there. Mesa's
+runtime (KosmicKrisp) and MoltenVK correctly fail `vkCreateDevice` with
+`VK_ERROR_FEATURE_NOT_PRESENT`, and Wine's loader reports "Failed to create device chain". No Man's Sky
+warns that the GPU "does not support wide lines", then enables `wideLines` anyway and stops there.
+
+`build/win32u-unix/vulkan_features_ios.c` sits between win32u and the driver: `vulkan_ios.c` hands
+win32u a `vkGetInstanceProcAddr` that returns a filtering `vkCreateDevice`. It clears every requested
+core feature the physical device does not report, in `pEnabledFeatures` and in a
+`VkPhysicalDeviceFeatures2` in the `pNext` chain, calls the driver, and restores the caller's values.
+Extension feature structs and features the driver has are never touched. It works the same for
+`vulkan = moltenvk`.
+
+- Log: `[vk-features] vkCreateDevice: wideLines requested but not supported by the driver; left out`,
+  then `[vk-features] vkCreateDevice with N unsupported feature(s) left out -> <VkResult>`.
+- Switch: `env.MADEIRA_VK_FEATURE_FILTER = 0` passes the request through unchanged.
+- Effect: a game that draws lines wider than 1.0 gets 1.0-wide lines, which its own warning accepts.
+- Check: `python3 tests/host/check-vulkan-features.py` (needs `cc`).
+
 ## Not known yet (needs a device)
 
 - Whether it runs on iOS 26 at all: `MTLCopyAllDevices`, `newMTL4CommandQueue`, residency sets and

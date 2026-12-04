@@ -21,12 +21,20 @@ filt = filt_path.read_text().replace("\r\n", "\n")
 header = (root / "wine/include/wine/vulkan.h").read_text().replace("\r\n", "\n")
 
 # ---- Part A: wiring and the name table
+# Wine's vulkan.c loads vkGetInstanceProcAddr with dlsym(); the macro wraps both library paths
+# (dlopen'd driver and static MoltenVK) and leaves ios_vulkan_sym itself as check-app-link-inputs
+# compiles it.
+wrap = "#define dlsym( handle, name ) madeira_vk_wrap_symbol( name, ios_vulkan_sym( handle, name ) )"
+assert wrap in ios
+assert "static void *madeira_vk_wrap_symbol( const char *name, void *real );" in ios[:ios.index(wrap)]
+assert ios.index(wrap) < ios.index('#include "../../wine/dlls/win32u/vulkan.c"') < ios.index("#undef dlsym")
 sym = ios[ios.index("static void *ios_vulkan_sym(void *handle, const char *name)"):]
 sym = sym[:sym.index("\n}\n")]
-assert "return madeira_vk_wrap_symbol(name, dlsym(handle, name));" in sym, sym
-assert "return madeira_vk_wrap_symbol(name, madeira_vulkan_symbol(name));" in sym, sym
+assert "madeira_vk_wrap_symbol" not in sym, "ios_vulkan_sym stays self-contained (check-app-link-inputs compiles it alone)"
+vk = (root / "wine/dlls/win32u/vulkan.c").read_text()
+assert re.findall(r"\bdlsym\b(?!\s*\()", vk) == [], "every dlsym in vulkan.c is a call the macro can take"
 assert ios.index('#include "../../wine/dlls/win32u/vulkan.c"') < ios.index('#include "vulkan_features_ios.c"')
-assert ios.index("#undef dlsym") < ios.index('#include "vulkan_features_ios.c"'), "the filter calls the real dlsym-free paths"
+assert ios.index("#undef dlsym") < ios.index('#include "vulkan_features_ios.c"'), "the filter uses no macro'd dlsym"
 assert 'getenv( "MADEIRA_VK_FEATURE_FILTER" )' in filt and 'strcmp( v, "0" )' in filt
 assert 'if (!strcmp( name, "vkGetInstanceProcAddr" )) return (PFN_vkVoidFunction)madeira_vk_get_instance_proc_addr;' in filt
 assert 'if (strcmp( name, "vkCreateDevice" ) || !instance) return real;' in filt

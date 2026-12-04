@@ -50,14 +50,11 @@ static void *ios_vulkan_open(const char *name, int flags)
     return &ios_vulkan_token;
 #endif
 }
-/* vulkan_features_ios.c: the driver's vkGetInstanceProcAddr behind the
- * unsupported-feature filter for vkCreateDevice. */
-static void *madeira_vk_wrap_symbol( const char *name, void *real );
 static void *ios_vulkan_sym(void *handle, const char *name)
 {
-    if (handle != &ios_vulkan_token) return madeira_vk_wrap_symbol(name, dlsym(handle, name));
+    if (handle != &ios_vulkan_token) return dlsym(handle, name);
 #if MADEIRA_MOLTENVK
-    return madeira_vk_wrap_symbol(name, madeira_vulkan_symbol(name));
+    return madeira_vulkan_symbol(name);
 #else
     return NULL;
 #endif
@@ -75,7 +72,10 @@ static int madeira_vulkan_pthread_once( pthread_once_t *once, void (*init)(void)
 #undef SONAME_LIBVULKAN
 #define SONAME_LIBVULKAN "MADEIRA_VULKAN_LIBRARY"
 #define dlopen( name, flags ) madeira_vulkan_dlopen( name, flags )
-#define dlsym ios_vulkan_sym
+/* vulkan_features_ios.c: the driver's vkGetInstanceProcAddr comes back behind the
+ * unsupported-feature filter for vkCreateDevice; every other symbol is unchanged. */
+static void *madeira_vk_wrap_symbol( const char *name, void *real );
+#define dlsym( handle, name ) madeira_vk_wrap_symbol( name, ios_vulkan_sym( handle, name ) )
 #define dlclose ios_vulkan_close
 #define pthread_once( once, init ) madeira_vulkan_pthread_once( once, init )
 #include "../../wine/dlls/win32u/vulkan.c"
